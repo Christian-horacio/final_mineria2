@@ -1,0 +1,321 @@
+---
+title: "Tipificación de la Vulnerabilidad Financiera del Hogar en Bolivia"
+author:
+  - name: Christian Horacio Herrera Castelo
+   
+abstract: |
+  Este artículo aplica técnicas de minería de datos para identificar perfiles 
+  de vulnerabilidad financiera en hogares bolivianos utilizando la Encuesta de 
+  Hogares 2024 del Instituto Nacional de Estadística (INE), con 12,718 
+  observaciones. A través de Análisis de Componentes Principales (PCA) y 
+  clustering jerárquico
+keywords:
+  - vulnerabilidad financiera
+  - minería de datos
+  - clustering jerárquico
+  - PCA
+  - Bolivia
+  - inclusión financiera
+  - Encuesta de Hogares
+bibliography: referencias.bib
+output:
+  rticles::sage_article:
+    keep_tex: true
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo       = FALSE,
+  warning    = FALSE,
+  message    = FALSE,
+  fig.width  = 6,
+  fig.height = 4,
+  fig.align  = "center",
+  out.width  = "90%"
+)
+
+library(tidyverse)
+library(factoextra)
+library(cluster)
+library(knitr)
+library(scales)
+
+# ==============================================================================
+# 1. CARGAR DATASET "COMBO" GENERADO EN LA FASE 2
+# ==============================================================================
+# Leemos el archivo unificado que guardamos en el script anterior
+datos_fase2 <- readRDS("bd_final_fase2_completo.rds")
+
+# Desempaquetamos los objetos para que el resto de tu código funcione igual
+bd_clusters   <- datos_fase2$bd_prep       # Tu base de datos preparada
+mat_scaled    <- datos_fase2$mat_scaled    # Tu matriz escalada
+pca_resultado <- datos_fase2$pca           # Tu objeto PCA
+
+```
+# Introducción
+
+La vulnerabilidad financiera de los hogares es uno de los principales 
+desafíos para el desarrollo económico de Bolivia. Un hogar financieramente 
+vulnerable no solo carece de recursos suficientes para cubrir sus necesidades 
+básicas, sino que además enfrenta una capacidad limitada para absorber shocks 
+económicos imprevistos, como pérdidas de empleo, enfermedades o crisis de 
+precios [@cepal2022].No todos los hogares con 
+bajos ingresos presentan el mismo perfil de riesgo, ni todos los hogares con 
+ingresos medios están efectivamente protegidos.
+
+Este trabajo propone una tipificación de hogares bolivianos mediante métodos 
+de minería de datos aplicados a la Encuesta de Hogares 2024 del INE, con el 
+objetivo de identificar grupos de hogares según su perfil de 
+vulnerabilidad financiera. La contribución metodológica radica en la 
+integración de tres dimensiones conceptualmente distintas —estructura y 
+estabilidad del hogar, comportamiento financiero, y conectividad digital como 
+activo— en un modelo de clustering validado estadísticamente.
+
+# Objetivos
+
+**Objetivo general:** Tipificar los hogares bolivianos según su nivel de 
+vulnerabilidad financiera, utilizando técnicas de minería de datos aplicadas 
+a la Encuesta de Hogares 2024.
+
+**Objetivos específicos:**
+
+1. Seleccionar y construir un conjunto de indicadores multidimensionales de 
+   vulnerabilidad financiera a partir de las bases de datos de la EH24.
+2. Aplicar Análisis de Componentes Principales (PCA) para explorar la 
+   estructura latente de las variables seleccionadas.
+3. Identificar grupos de hogares mediante clustering jerárquico y 
+   comparar su desempeño con métodos de partición (K-Means, PAM).
+
+# Motivación
+
+Bolivia presenta una de las tasas de inclusión financiera formal más bajas de 
+la región. Según datos del Banco Mundial, menos del 55% de los 
+adultos bolivianos accede a una cuenta bancaria formal, y la penetración del 
+crédito formal en hogares rurales y periurbanos es aún menor. Al mismo tiempo, 
+la expansión de la conectividad digital en los últimos años ha creado nuevas 
+oportunidades de acceso a servicios financieros móviles, generando una brecha 
+entre hogares conectados y desconectados que va más allá de la simple dicotomía 
+urbano-rural.
+
+# Marco Teórico
+
+## Vulnerabilidad financiera como concepto multidimensional
+
+En este marco, adoptamos una definición de vulnerabilidad financiera 
+como la exposición de un hogar a la incapacidad de mantener su nivel de 
+bienestar ante un shock adverso, medida a través de tres dimensiones:
+
+- **Dimensión A — Estructura y Estabilidad:** capital humano del jefe de hogar 
+  (años de educación), tamaño del hogar, y tenencia de vivienda
+  
+- **Dimensión B — Comportamiento Financiero:** nivel de ingreso del hogar y 
+  grado de inseguridad alimentaria (escala FIES), como indicador de si el 
+  hogar logra cubrir sus necesidades básicas con sus recursos corrientes.
+  
+- **Dimensión C — Conectividad como Activo Digital:** acceso a internet y 
+  posesión de activos tecnológicos, que habilitan el acceso a servicios 
+  financieros digitales y mercados de trabajo formales.
+
+## Métodos de clustering en ciencias sociales
+
+Los métodos de agrupamiento no supervisado han sido ampliamente utilizados 
+en la tipificación de perfiles socioeconómicos [@han2011]. El clustering 
+jerárquico con enlace de Ward minimiza la varianza intra-cluster en cada paso 
+de fusión, produciendo grupos compactos y bien separados [@ward1963]. El 
+coeficiente de silueta [@rousseeuw1987] permite evaluar la calidad del 
+agrupamiento sin requerir etiquetas externas: valores cercanos a 1 indican 
+clusters bien separados, valores cercanos a 0 indican solapamiento.
+
+# Descripción del Dataset
+
+La Encuesta de Hogares 2024 del INE de Bolivia es una encuesta probabilística, 
+estratificada y multietápica, representativa a nivel nacional [@ine2024]. La 
+muestra abarca **12,718 hogares** distribuidos en:
+
+```{r tabla-bases, results='asis'}
+tabla_bases <- data.frame(
+  Base     = c("eh24p", "eh24v", "eh24s", "eh24e"),
+  Contenido = c(
+    "Personas: demografía, educación, empleo, ingresos",
+    "Vivienda: materiales, servicios, tenencia, internet",
+    "Seguridad alimentaria (escala FIES, 8 ítems)",
+    "Equipamiento del hogar (bienes tecnológicos)"
+  ),
+  Nivel    = c("Persona (39,497 obs.)", "Hogar (12,718 obs.)",
+               "Hogar (12,718 obs.)", "Ítem × hogar (216,206 obs.)"),
+  Uso      = c("Variables A y B", "Variables A y C",
+               "Variable B (FIES)", "Variable C (tech)")
+)
+kable(tabla_bases,
+      caption = "Módulos de la EH24 utilizados en el estudio",
+      booktabs = TRUE)
+```
+
+La unidad de análisis es el **jefe o jefa de hogar** (identificado mediante 
+`s01a_05 == 1`), con exactamente 12,718 observaciones y cero valores 
+faltantes en las siete variables de clustering.
+
+## Variables construidas
+
+```{r tabla-variables, results='asis'}
+tabla_vars <- data.frame(
+  Dimensión = c("A", "A", "A", "B", "B", "C", "C"),
+  Variable  = c("aestudio_jefe", "totper", "tenencia_vivienda",
+                "yhog_log", "fies_score",
+                "acceso_internet", "indice_tech"),
+  Descripción = c(
+    "Años de educación formal del jefe de hogar (0–23)",
+    "Número de miembros del hogar (1–15)",
+    "Tenencia: 4 categorías → 3 dummies (ref: propia pagada)",
+    "log(1 + ingreso mensual del hogar en Bs)",
+    "Score FIES de inseguridad alimentaria (0–8)",
+    "Acceso a internet en el hogar (0/1)",
+    "Índice de activos tecnológicos: computadora + tablet + celular (0–3)"
+  )
+)
+kable(tabla_vars,
+      caption = "Variables de clustering por dimensión",
+      booktabs = TRUE)
+```
+
+
+# Metodología
+
+## Preparación de datos
+
+El procesamiento de datos se realizó íntegramente en R [@R2023] mediante el 
+paquete `tidyverse` [@tidyverse]. Se aplicaron las siguientes transformaciones:
+
+1. **Transformación logarítmica del ingreso:** La distribución de `yhog` 
+   presenta fuerte asimetría positiva (media = Bs 5,173; mediana = Bs 4,025; 
+   máximo = Bs 106,375). Se aplicó `log1p()` para reducir la influencia de 
+   valores extremos.
+
+2. **Recodificación de tenencia de vivienda:** La categoría "Otra" (n = 13, 
+   0.1%) se fusionó con "Cedida/Prestada" por ser estadísticamente irrelevante. 
+   La variable categórica resultante (4 categorías) se convirtió a 3 variables 
+   dummy, usando "Propia pagada" como categoría de referencia.
+
+3. **Recodificación FIES:** Las respuestas "No sabe/No responde" (código 3, 
+   afecta a 132 hogares, 1.04%) se trataron como NA real, calculando el score 
+   con los ítems disponibles (`na.rm = TRUE`).
+
+4. **Estandarización:** Todas las variables se escalaron con `scale()` 
+   (media = 0, desviación estándar = 1) antes de aplicar PCA y clustering.
+
+## Análisis de Componentes Principales
+
+Se aplicó PCA sobre la matriz escalada de 9 variables mediante `prcomp()` con 
+`center = FALSE` y `scale. = FALSE` . El primer 
+componente explica el 26.6% de la varianza, y son necesarios 5 componentes 
+para superar el 75%. Dado que la varianza se dispersa 
+gradualmente, el clustering se aplicó sobre las 9 variables 
+escaladas originales y no sobre los scores del PCA.
+
+## Selección del método de clustering
+
+Se compararon tres métodos de partición (K-Means, PAM, Kmedians) y cinco 
+métodos jerárquicos (single, complete, average, centroid, Ward.D), evaluados 
+mediante el coeficiente de silueta promedio con k = 3. Los métodos single, 
+complete, average y centroid produjeron clusters degenerados (un grupo con más 
+del 97% de los hogares), lo que los invalida pese a sus siluetas 
+numéricamente altas. El método Ward.D produjo la mejor silueta válida (0.2654) 
+con distribución equilibrada (7,810 / 2,631 / 2,277 hogares), y fue 
+seleccionado como método definitivo.
+
+```{r tabla-siluetas, results='asis'}
+tabla_sil <- data.frame(
+  Método = c("K-Means", "PAM", "Kmedians",
+             "Jerárquico Ward.D", "Jerárquico Complete*",
+             "Jerárquico Single*"),
+  `Silueta promedio` = c(0.2143, 0.1593, 0.2142, 0.2654, 0.4286, 0.4218),
+  `Tamaños (k=3)` = c("8,101 / 307 / 4,310",
+                       "4,054 / 2,980 / 5,684",
+                       "7,822 / 2,271 / 2,625",
+                       "7,810 / 2,631 / 2,277",
+                       "12,396 / 307 / 15",
+                       "12,410 / 307 / 1")
+)
+```
+
+# Resultados y Análisis
+
+## Estructura del PCA
+
+```{r fig-scree, fig.cap="Scree Plot: varianza explicada por componente principal. La ausencia de codo confirma la independencia conceptual de las tres dimensiones."}
+fviz_eig(pca_resultado,
+         addlabels = TRUE,
+         ylim = c(0, 35),
+         barfill = "#377EB8",
+         barcolor = "white",
+         linecolor = "#E41A1C") +
+  labs(title = NULL,
+       x = "Componente Principal",
+       y = "Varianza explicada (%)") +
+  theme_minimal(base_size = 11)
+```
+
+El primer componente principal (PC1, 26.6%) integra positivamente educación 
+del jefe (carga = 0.479), ingreso logarítmico (0.459), acceso a internet 
+(0.435) e índice tecnológico (0.495), con carga negativa para inseguridad 
+alimentaria (-0.289). Este eje puede interpretarse como un indicador de 
+"capital y conectividad": hogares con valores altos en PC1 son educados, 
+conectados y con ingresos suficientes. El segundo componente (PC2, 14.0%) 
+está dominado por la tenencia de vivienda, distinguiendo hogares en vivienda 
+cedida/prestada de aquellos en alquiler.
+
+## Perfiles de los clusters
+
+### Cluster 1 — Estrato Medio Conectado (61.4%, n = 7,810)
+
+El cluster mayoritario agrupa hogares urbanos con acceso casi universal a 
+internet (95.5%), ingreso mediano de Bs 4,745 y jefes con secundaria o 
+educación superior (77% combinados). Su nivel de inseguridad alimentaria 
+es el más bajo (FIES = 1.96). La tenencia de vivienda es mixta: 67% propia 
+pagada y 29% en alquiler, lo que sugiere un grupo heterogéneo internamente 
+pero cohesionado por su conectividad e ingresos medios. Este grupo presenta 
+vulnerabilidad moderada: tiene resiliencia básica pero podría ser afectado 
+por shocks severos dado que el 29% no cuenta con activo inmobiliario.
+
+### Cluster 2 — Movilidad Precaria sin Raíces (20.7%, n = 2,631)
+
+El grupo más joven (edad media 39.5 años), con la mayor proporción de jefes 
+con educación superior (41.7%) pero con un rasgo estructural crítico: el 99.8% 
+vive en vivienda cedida o prestada. Este patrón sugiere hogares en transición 
+—recién formados o con movilidad geográfica— que aún no han acumulado 
+patrimonio inmobiliario propio. El ingreso mediano (Bs 3,700) y el gasto 
+relativo en alimentos (ratio = 0.109, el más bajo de los tres grupos) indican 
+eficiencia en el uso del ingreso, posiblemente por hogares pequeños (2.9 
+miembros en promedio) con redes familiares de apoyo. La vulnerabilidad de 
+este grupo es alta en términos estructurales de largo plazo: sin vivienda 
+propia y sin crédito hipotecario, son los más expuestos a shocks en el mercado 
+de vivienda.
+
+### Cluster 3 — Subsistencia y Exclusión Digital (17.9%, n = 2,277)
+
+El grupo de mayor vulnerabilidad. Sus jefes tienen en promedio 6.2 años de 
+educación (equivalente a primaria incompleta), el 49% solo completó primaria 
+y el 12% no tiene ningún nivel educativo. El ingreso mediano es Bs 2,184 
+(menos de la mitad del Cluster 1) y la inseguridad alimentaria es la más 
+alta (FIES = 2.72). El rasgo más discriminante: **acceso a internet del 0%**, 
+lo que implica exclusión completa de servicios financieros digitales, mercados 
+de trabajo en línea y redes de protección social digital. Paradójicamente, el 
+100% posee vivienda propia pagada —probablemente heredada o adquirida hace 
+décadas— pero este activo no se traduce en movilidad financiera. Los jefes 
+tienen en promedio 58.5 años, lo que sugiere hogares en etapa de vejez sin 
+red de seguridad previsional formal.
+
+
+# Conclusiones y Recomendaciones
+
+
+La vulnerabilidad estructural de los hogares jóvenes es subestimada
+El Cluster 2 presenta indicadores educativos y de conectividad relativamente 
+favorables, pero su ausencia de patrimonio inmobiliario los hace estructuralmente 
+frágiles ante el ciclo de vida. Programas de ahorro para primera vivienda 
+dirigidos a jefes de hogar menores de 45 años podrían reducir esta brecha.
+
+El grupo mayoritario (61%) requiere productos financieros diferenciados, 
+no asistencia.** El Cluster 1 tiene capacidad de acceso al sistema financiero 
+formal, pero la heterogeneidad interna (67% propietarios vs. 29% arrendatarios) 
+sugiere que no todos tienen el mismo perfil de riesgo crediticio.
+
